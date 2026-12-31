@@ -1,8 +1,10 @@
 name: bot
 on:
   schedule:
-    - cron: '0 * * * *'
+    - cron: "0 * * * *"
   workflow_dispatch:
+permissions:
+  contents: write
 concurrency:
   group: bot
   cancel-in-progress: false
@@ -17,7 +19,7 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
         run: |
           chmod +x zaka-rust-bot
-          [ -f data.json ] || echo '{}' > data.json
+          [ -f data.json ] || echo "{}" > data.json
           timeout 3300 ./zaka-rust-bot || true
       - name: save state
         run: |
