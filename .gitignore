@@ -1,0 +1,4 @@
+# bot state and runtime output never belong in this public repo
+data.json
+exports/
+*.log
