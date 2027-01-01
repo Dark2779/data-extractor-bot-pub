@@ -1,30 +1,83 @@
 name: bot
+
 on:
   schedule:
     - cron: "0 * * * *"
   workflow_dispatch:
+    inputs:
+      run_seconds:
+        description: "how long the bot runs (default 3300)"
+        required: false
+        default: "3300"
+
 permissions:
-  contents: write
+  contents: read
+
 concurrency:
   group: bot
   cancel-in-progress: false
+
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
+
+      - name: restore state (private repo, never the public one)
+        env:
+          STATE_SSH_KEY: ${{ secrets.STATE_SSH_KEY }}
+        run: |
+          if [ -z "$STATE_SSH_KEY" ]; then
+            echo "no STATE_SSH_KEY secret: starting with empty state"
+            exit 0
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$STATE_SSH_KEY" > ~/.ssh/state_key
+          chmod 600 ~/.ssh/state_key
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/state_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=no"
+          rm -rf /tmp/state
+          git clone --depth 1 git@github.com:Dark2779/data-extractor-bot-state.git /tmp/state 2>&1 | tail -3
+          for f in /tmp/state/*.json; do
+            [ -f "$f" ] && cp "$f" . && echo "restored $(basename "$f")"
+          done
+          ls -l *.json 2>/dev/null | head -20
+
       - name: run the bot
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
         run: |
+          set +e
+          RS="${{ inputs.run_seconds }}"
+          [ -z "$RS" ] && RS=3300
           chmod +x zaka-rust-bot
           [ -f data.json ] || echo "{}" > data.json
-          timeout 3300 ./zaka-rust-bot || true
-      - name: save state
+          echo "running for ${RS}s"
+          timeout "$RS" ./zaka-rust-bot
+          echo "bot exited with $?"
+
+      - name: save state (private repo only)
+        if: always()
+        env:
+          STATE_SSH_KEY: ${{ secrets.STATE_SSH_KEY }}
         run: |
+          set +e
+          if [ -z "$STATE_SSH_KEY" ]; then
+            echo "no STATE_SSH_KEY secret: state not saved, nothing published"
+            exit 0
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$STATE_SSH_KEY" > ~/.ssh/state_key
+          chmod 600 ~/.ssh/state_key
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/state_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=no"
+          rm -rf /tmp/state
+          git clone --depth 1 git@github.com:Dark2779/data-extractor-bot-state.git /tmp/state 2>&1 | tail -3
+          [ -f data.json ] && cp data.json /tmp/state/ && echo "saved data.json"
+          cd /tmp/state || { echo "state repo unavailable"; exit 0; }
           git config user.name bot
           git config user.email bot@users.noreply.github.com
-          git add -A data.json
-          git diff --cached --quiet || git commit -m "state $(date -u +%FT%T)"
-          git push || true
+          git add -A
+          git diff --cached --quiet && echo "no state changes" || git commit -m "state $(date -u +%FT%T)"
+          git push origin HEAD:main && echo "state pushed" || echo "state push failed"
